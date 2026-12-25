@@ -44,3 +44,9 @@ The app is an exploratory tool for people analytics practitioners. The reading o
 - Fictional IBM HR Attrition & Performance dataset. [Dataset source and license](public/data/SOURCE.md)
 - NVIDIA Kumo Tabular Small ONNX weights, OpenMDW 1.1. [Classifier export](https://huggingface.co/onnx-community/kumo-tabular-small-classifier-ONNX/tree/db7fec7ac021759105caaaccc7865e329c1520a0), [regressor export](https://huggingface.co/onnx-community/kumo-tabular-small-regressor-ONNX/tree/71ad7c7f8aa4325b1925ea2866820c4d8b5ac235)
 - Kumo browser preprocessing and worker adapted from Shreyas Karnik’s Apache 2.0 implementation. [Source notice](public/licenses/kumo-browser-notice.txt), [Apache 2.0 license](public/licenses/kumo-browser-apache-2.0.txt)
+
+## Interactive examples
+
+The default classification and regression views use saved test predictions in src/classification.json and src/regression.json. They were generated from the bundled IBM CSV with AnalysisRunner.run, the default controls and repeat 0. Only Run comparison and repeat runs need the model weights. Refresh both examples if the defaults, data, preprocessing, split or models change. Save typed arrays as arrays in JSON.
+
+The slider changes only the shortlist. At a fixed capacity, ties follow test-row order. A minimum score includes all ties at that score. The main table still uses the highest-scoring class. Changing predictors shows the previous and current primary metric for the same outcome on split zero. Reset clears the session comparisons. Repeats report variability separately.

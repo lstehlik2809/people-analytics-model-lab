@@ -2,7 +2,7 @@ import type { Point } from "./metrics.ts";
 
 type Surface = { context: CanvasRenderingContext2D; width: number; height: number };
 export type ModelKey = "kumo" | "baseline" | "forest";
-const palette = {
+const light = {
   kumo: "#136658",
   baseline: "#815032",
   forest: "#65498a",
@@ -10,6 +10,7 @@ const palette = {
   axis: "#53655c",
   grid: "#dce6e0",
 };
+let palette = light;
 const linePattern: Record<ModelKey, number[]> = {
   kumo: [],
   baseline: [7, 4],
@@ -26,11 +27,15 @@ function connect(canvas: HTMLCanvasElement, draw: (surface: Surface) => void) {
     const context = canvas.getContext("2d");
     if (!context) return;
     context.scale(ratio, ratio);
+    palette = document.documentElement.hasAttribute("data-dark")
+      ? {kumo:"#66ded1",baseline:"#ffbf89",forest:"#c4b1ff",reference:"#abbeca",axis:"#bdd0dc",grid:"#384d5a"}
+      : light;
     draw({ context, width, height });
   };
   const observer = new ResizeObserver(repaint);
   observer.observe(canvas);
-  return () => observer.disconnect();
+  window.addEventListener("palettechange", repaint);
+  return () => { observer.disconnect(); window.removeEventListener("palettechange", repaint); };
 }
 
 function axes(surface: Surface, min: number, max: number, horizontal: string, vertical: string, format: (value: number) => string) {

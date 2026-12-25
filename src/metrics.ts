@@ -102,3 +102,10 @@ export function acrossSplits(splits: SplitScores[], metric: string, direction: "
     };
   });
 }
+
+/** Limit by capacity or by the minimum score. Equal scores keep test-row order. */
+export function shortlist(actual: number[], scores: ArrayLike<number>, code: number, rule: "count" | "score", value: number) {
+  const ranked = actual.map((label, row) => ({ label, score: scores[row] })).sort((a,b) => b.score - a.score);
+  const selected = rule === "count" ? ranked.slice(0, value) : ranked.filter(row => row.score >= value);
+  return { size: selected.length, hits: selected.filter(row => row.label === code).length };
+}

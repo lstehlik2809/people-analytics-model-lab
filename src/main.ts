@@ -1,4 +1,7 @@
 import "./style.css";
+import attrition from "./classification.json";
+import income from "./regression.json";
+import type { Result } from "./analysis.ts";
 import { AnalysisRunner, type Setup } from "./analysis.ts";
 import { fields, groups, parseData, type Field, type Row } from "./data.ts";
 import type { Task } from "./kumo/preprocess.ts";
@@ -24,6 +27,12 @@ const resultsPanel = get("results-panel");
 const resultFreshness = get("result-freshness");
 const content = get("results-content");
 const runner = new AnalysisRunner();
+const theme = get<HTMLButtonElement>("theme");
+theme.onclick = () => {
+  const dark = document.documentElement.toggleAttribute("data-dark");
+  theme.textContent = dark ? "Light mode" : "Dark mode";
+  window.dispatchEvent(new Event("palettechange"));
+};
 
 const defaults = {
   classification: {
@@ -50,6 +59,31 @@ let active: AbortController | null = null;
 let view: ResultsView | undefined;
 let completedSetup: Setup | null = null;
 
+const last = new Map<string, Result>();
+const examples = new WeakSet<Result>();
+function sameInputs(a: Setup, b: Setup) {
+  return a.outcome.key === b.outcome.key && a.predictors.map(f=>f.key).join() === b.predictors.map(f=>f.key).join();
+}
+
+function display(result: Result, example = false) {
+  clearResults();
+  completedSetup = result.setup;
+  const previous = last.get(result.setup.outcome.key);
+  view = renderResults(content, result, previous && !sameInputs(previous.setup, result.setup) ? previous : undefined);
+  if (example) examples.add(result);
+  last.set(result.setup.outcome.key, result);
+  get("source").textContent = example ? "Precomputed example" : "Calculated here";
+}
+function exampleFor(current: Setup) {
+  const saved = current.task === "classification" ? attrition : income;
+  if (!sameInputs(current, saved.setup as Setup)) return;
+  const base = { setup: current, trainCount: saved.trainCount, testCount: saved.testCount,
+    actual: saved.actual, baseline: Float64Array.from(saved.baseline), forest: Float64Array.from(saved.forest) };
+  display(current.task === "classification"
+    ? { ...base, task: "classification", classes: attrition.classes, kumo: Float32Array.from(attrition.kumo) }
+    : { ...base, task: "regression", kumo: Float64Array.from(income.kumo) }, true);
+}
+
 function available(): Field[] {
   return fields.filter(({ key }) => key !== selections[task].outcome);
 }
@@ -65,11 +99,12 @@ function setup(): Setup {
 function updateSelection() {
   const { predictors } = setup();
   get("predictor-count").textContent = String(predictors.length);
-  const suffix = predictors.length > 4 ? ` + ${predictors.length - 4} more` : "";
+
   selected.textContent = predictors.length === 0
     ? "Choose at least one predictor."
-    : predictors.slice(0, 4).map(({ name }) => name).join(", ") + suffix;
+    : predictors.map(({ name }) => name).join(", ");
   runButton.disabled = predictors.length === 0;
+  get("try-overtime").hidden = selections[task].outcome !== "Attrition" || !selections[task].predictors.has("OverTime") || predictors.length < 2;
 }
 
 function renderControls() {
@@ -98,6 +133,7 @@ function showResultFreshness(stale: boolean) {
 }
 
 function clearResults() {
+  get("source").textContent = "";
   completedSetup = null;
   view?.stop();
   view = undefined;
@@ -108,12 +144,17 @@ function clearResults() {
 function setupChanged() {
   status.replaceChildren();
   const current = setup();
+  if (current.task !== completedSetup?.task || current.outcome.key !== completedSetup?.outcome.key) {
+    clearResults();
+    const previous = last.get(current.outcome.key);
+    if (previous && sameInputs(previous.setup, current)) display(previous, examples.has(previous));
+    else exampleFor(current);
+  }
   if (!completedSetup) {
     emptyResults(content, current);
     return;
   }
   const previous = completedSetup;
-  if (current.task !== previous.task) return;
   // Both predictor lists follow the same field order from setup().
   showResultFreshness(current.outcome.key !== previous.outcome.key ||
     current.predictors.length !== previous.predictors.length ||
@@ -158,6 +199,7 @@ for (const [id, select] of [["select-all", true], ["clear", false]] as const) {
 }
 
 resetButton.addEventListener("click", () => {
+  last.clear();
   selections = defaultSetup();
   task = "classification";
   form.querySelector<HTMLInputElement>('input[value="classification"]')!.checked = true;
@@ -166,6 +208,11 @@ resetButton.addEventListener("click", () => {
   renderControls();
   setupChanged();
 });
+
+get("try-overtime").onclick = () => {
+  options.querySelector<HTMLInputElement>('input[value="OverTime"]')!.click();
+  runButton.focus();
+};
 
 cancelButton.addEventListener("click", () => active?.abort());
 
@@ -202,11 +249,12 @@ form.addEventListener("submit", async (event) => {
         announce("Running three models", "Comparing held-out predictions on your CPU. This may take a minute.");
       }
     }, signal);
-    view = renderResults(content, result);
-    completedSetup = current;
+    display(result);
     status.innerHTML = '<span class="sr-only">Comparison complete.</span>';
   } catch (error) {
-    emptyResults(content, current);
+    const previous = last.get(current.outcome.key);
+    if (previous) display(previous, examples.has(previous));
+    setupChanged();
     if (signal.aborted) {
       announce("Run canceled.");
     } else {
@@ -232,7 +280,7 @@ form.addEventListener("submit", async (event) => {
 
 // Repeats use the completed setup, so the table stays tied to the displayed results.
 async function repeatSplits() {
-  if (!dataset || active || !view || !completedSetup) return;
+  if (!dataset || active || !view || !completedSetup || !sameInputs(setup(), completedSetup)) return;
   active = new AbortController();
   const { signal } = active;
   const current = view;
@@ -269,7 +317,7 @@ content.addEventListener("click", (event) => {
 
 renderControls();
 setBusy(false);
-emptyResults(content, setup());
+setupChanged();
 fetch(`${import.meta.env.BASE_URL}data/ibm-hr-attrition.csv`)
   .then((response) => {
     if (!response.ok) throw new Error("Dataset request failed.");

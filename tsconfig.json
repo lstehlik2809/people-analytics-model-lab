@@ -8,6 +8,7 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "strict": true,
+    "resolveJsonModule": true,
     "noEmit": true
   },
   "include": ["src", "vite.config.ts"]

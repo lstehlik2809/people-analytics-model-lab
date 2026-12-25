@@ -1,7 +1,7 @@
 import type { Result, Setup } from "./analysis.ts";
 import { drawPrecisionRecall, drawScatter, type ModelKey } from "./charts.ts";
 import {
-  acrossSplits, classScores, classificationMetrics, precisionRecall, regressionMetrics, splitScores, type SplitScores,
+  shortlist, acrossSplits, classScores, classificationMetrics, precisionRecall, regressionMetrics, splitScores, type SplitScores,
 } from "./metrics.ts";
 
 const integer = new Intl.NumberFormat("en");
@@ -76,8 +76,8 @@ function metricTable(caption: string, metrics: Metric[], models: Model[], cell: 
       ${reference ? `<th scope="col">No model</th>` : ""}</tr></thead>
       <tbody>${metrics.map((metric) => `<tr>
         <th scope="row">${metric.name} <small>${metric.scope ? `${escape(metric.scope)} · ` : ""}${metric.direction === "higher" ? "↑ Higher" : "↓ Lower"} is better</small></th>
-        ${models.map((_, model) => `<td>${cell(metric, model)}</td>`).join("")}
-        ${reference ? `<td class="reference">${metric.reference
+        ${models.map((_, model) => `<td data-model="${models[model].name}">${cell(metric, model)}</td>`).join("")}
+        ${reference ? `<td data-model="No model" class="reference">${metric.reference
     ? `${metric.format(metric.reference.value)} <small>${metric.reference.note}</small>` : "—"}</td>` : ""}</tr>`).join("")}</tbody>
     </table>
   </div>`;
@@ -96,7 +96,7 @@ function stability(metrics: Metric[], models: Model[], { scores, running }: Spli
     return `<div class="chart-heading"><div><h3>Across splits</h3>
       <p>The scores above use one split with ${count(testCount)} test rows. A gap between models can shrink or reverse on another split.</p></div></div>
       ${action}
-      ${running ? "" : `<p class="chart-note">Each repeat reshuffles the rows and takes about as long as one run.</p>`}`;
+      ${running ? "" : `<p class="chart-note">Each repeat takes about as long as one run. The first run downloads the model if needed.</p>`}`;
   }
   const [primary] = metrics;
   const summary = new Map(metrics.map((metric) => [metric, acrossSplits(scores, metric.id, metric.direction)]));
@@ -118,7 +118,7 @@ function resultScope(result: Result) {
   return `<div class="result-scope">
     <div><h3>${escape(setup.outcome.name)}</h3>
       <p>${count(trainCount)} training · ${count(testCount)} test · ${setup.predictors.length} predictors</p></div>
-    <span class="compute">CPU only</span>
+
   </div>`;
 }
 
@@ -145,13 +145,22 @@ function classification(container: HTMLElement, result: Extract<Result, { task: 
   const positives = classes.map((_, index) => actual.filter((code) => code === index).length);
   const choices = classes.map((_, code) => code).sort((a, b) => labels[a].localeCompare(labels[b], undefined, { numeric: true }));
   container.innerHTML = `${resultScope(result)}
+    <section class="follow">
+      <div class="follow-head"><h3 id="question"></h3>
+      <label class="chart-control">Class of interest <select id="positive-class">${choices.map((code) =>
+    `<option value="${code}">${escape(labels[code])}</option>`).join("")}</select></label></div>
+      <div class="rule"><select aria-label="Selection rule" id="rule"><option value="count">Top scores</option><option value="score">Minimum score</option></select>
+      <input id="limit" type="range" min="1" max="${actual.length}" value="20" aria-label="Number of employees">
+      <output for="limit" id="value"></output></div>
+      <div id="bars" aria-live="polite"></div><p id="context"></p>
+    </section>
+    <p id="meaning" class="meaning"></p>
     <div id="metric-table"></div>
     <div class="stability" id="stability"></div>
     <div class="chart-block">
       <div class="chart-heading">
         <div><h3>Precision–recall</h3><p id="prevalence"></p></div>
-        <label class="chart-control">Class of interest <select id="positive-class">${choices.map((code) =>
-    `<option value="${code}">${escape(labels[code])}</option>`).join("")}</select></label>
+
       </div>
       <div class="legend">
         ${models.map(({ key, name }) => `<span><i class="line-key ${key}" aria-hidden="true"></i>${name}</span>`).join("")}
@@ -177,7 +186,44 @@ function classification(container: HTMLElement, result: Extract<Result, { task: 
   let disconnect: (() => void) | undefined;
   let metrics: Metric[] = [];
   const show = () => { container.querySelector("#stability")!.innerHTML = stability(metrics, models, splits, actual.length); };
+  const slider = container.querySelector<HTMLInputElement>("#limit")!;
+  const rule = container.querySelector<HTMLSelectElement>("#rule")!;
+  function explore() {
+    const code = Number(picker.value);
+    const top = rule.value === "count";
+    const value = Number(slider.value);
+    const leavers = setup.outcome.key === "Attrition" && classes[code] === "Yes";
+    const group = leavers ? "leavers" : "rows labelled “" + labels[code] + "”";
+    container.querySelector("#question")!.textContent = top
+      ? `How many ${group} are in the top ${value}?`
+      : `How many ${group} score at least ${value}%?`;
+    container.querySelector("#value")!.textContent = String(value) + (top ? "" : "%");
+    container.querySelector("#bars")!.innerHTML = models.map(model => {
+      const {size,hits} = shortlist(actual, classScores(result[model.key], n, code), code,
+        top ? "count" : "score", top ? value : value / 100);
+      return `<div class="bar-row ${model.key}"><span>${modelLabel(model)}</span>
+        <span class="track"><i style="width:${100 * hits / positives[code]}%"></i></span>
+        <strong>${hits} of ${positives[code]}</strong><small>${size - hits} false alarms${top ? "" : " · " + size + " selected"}</small></div>`;
+    }).join("");
+    container.querySelector("#context")!.textContent = top
+      ? `${leavers ? "Each model picks the " + value + " people it thinks are most likely to leave." : "Each model ranks " + actual.length + " people by its score for “" + labels[code] + "”."} Picking ${value} at random would find ${measure(value * positives[code] / actual.length)} on average. Ties follow row order.`
+      : "Each model selects everyone at or above the cutoff. The same score can mean different levels of risk across models.";
+    const caught = modelMetrics.map(m => m.confusion[code][code]);
+    const low = Math.min(...caught), high = Math.max(...caught);
+    container.querySelector("#meaning")!.textContent =
+      `The table uses each model’s highest-scoring class, independent of the slider. That rule identifies ${low === high ? low : low + " to " + high} of ${positives[code]} ${group}. Always guessing “${labels[positives.indexOf(Math.max(...positives))]}” gives ${percent.format(largestClass)} accuracy.${leavers ? " It misses every leaver." : ""}`;
+  }
+  slider.oninput = explore;
+  rule.onchange = () => {
+    const top = rule.value === "count";
+    slider.min = top ? "1" : "0";
+    slider.max = top ? String(actual.length) : "100";
+    slider.value = top ? "20" : "50";
+    slider.setAttribute("aria-label", top ? "Number of employees" : "Minimum score in percent");
+    explore();
+  };
   function updateClass() {
+    explore();
     const code = Number(picker.value);
     const curves = models.map(({ key, name }) => ({ key, name, ...precisionRecall(actual, classScores(result[key], n, code), code) }));
     const prevalence = curves[0].prevalence;
@@ -221,6 +267,7 @@ function regression(container: HTMLElement, result: Extract<Result, { task: "reg
     { id: "r2", name: "R²", direction: "higher", format: measure, values: modelMetrics.map(({ r2 }) => r2 ?? NaN) },
   ];
   container.innerHTML = `${resultScope(result)}
+    <p class="meaning">In ${escape(unit)}, Kumo missed by an average of ${measure(modelMetrics[0].mae)}, linear regression by ${measure(modelMetrics[1].mae)} and Random Forest by ${measure(modelMetrics[2].mae)}. Smaller errors are better.</p>
     ${metricTable("Model metrics on the held-out rows", metrics, models, splitValue)}
     <div class="stability" id="stability"></div>
     <div class="chart-block">
@@ -258,10 +305,31 @@ function regression(container: HTMLElement, result: Extract<Result, { task: "reg
   return { stop: () => disconnect.forEach((stop) => stop()), show };
 }
 
-export function renderResults(container: HTMLElement, result: Result): ResultsView {
+export function renderResults(container: HTMLElement, result: Result, previous?: Result): ResultsView {
   const splits: Splits = { scores: [splitScores(result)], running: false };
   const { stop, show } = result.task === "classification"
     ? classification(container, result, splits) : regression(container, result, splits);
+  if (previous) {
+    const before = splitScores(previous);
+    const diff = (a: Setup, b: Setup) => a.predictors.filter(f => !b.predictors.some(g => g.key === f.key)).map(f => escape(f.name)).join(", ");
+    const added = diff(result.setup, previous.setup), removed = diff(previous.setup, result.setup);
+    const block = document.createElement("section");
+    block.className = "change";
+    container.querySelector(".result-scope")!.after(block);
+    const picker = container.querySelector<HTMLSelectElement>("#positive-class");
+    function compare() {
+      const id = result.task === "classification" ? "ap:" + result.classes[Number(picker!.value)] : "mae";
+      const format = picker ? percent.format : measure;
+      const label = picker ? "Average precision for “" + escape(picker.selectedOptions[0].text) + "” ↑" : "Mean absolute error ↓";
+      block.innerHTML = `<h3>What changed?</h3><p>${[removed && "Removed " + removed, added && "Added " + added].filter(Boolean).join(" · ")}</p>
+        <p>${label} · Same test rows, first split</p>
+        <table><thead><tr><th>Model</th><th>Previous</th><th>Now</th></tr></thead><tbody>
+        ${modelList(picker ? "Logistic regression" : "Linear regression").map((model,i) =>
+          `<tr><th>${modelLabel(model)}</th><td>${format(before[id][i])}</td><td><strong>${format(splits.scores[0][id][i])}</strong></td></tr>`).join("")}</tbody></table>`;
+    }
+    picker?.addEventListener("change", compare);
+    compare();
+  }
   return {
     stop,
     splitCount: () => splits.scores.length,

@@ -6,7 +6,7 @@ import { designMatrix, linearRegression, logisticRegression } from "../src/basel
 import { fields, parseData, splitRows, type Field } from "../src/data.ts";
 import { forestClassification, forestRegression } from "../src/forest.ts";
 import { classProbabilities, regressionOutputs, type FeatureColumn } from "../src/kumo/preprocess.ts";
-import { acrossSplits, classificationMetrics, precisionRecall, regressionMetrics, splitScores } from "../src/metrics.ts";
+import { shortlist, acrossSplits, classificationMetrics, precisionRecall, regressionMetrics, splitScores } from "../src/metrics.ts";
 
 const rows = parseData(readFileSync(new URL("../public/data/ibm-hr-attrition.csv", import.meta.url), "utf8"));
 const getField = (key: string): Field => fields.find((field) => field.key === key)!;
@@ -218,3 +218,26 @@ test("Kumo decoding respects active class columns and reverses target standardiz
   assert.deepEqual([...point], [14, 10]);
   assert.deepEqual([...quantiles], [10, 14, 18, 6, 10, 14]);
 });
+
+test("capacity breaks ties in row order, score cutoff includes all ties", () => {
+  const actual = [0,1,1,0], scores = [.5,.8,.5,.1];
+  assert.deepEqual(shortlist(actual,scores,1,"count",2), {size:2,hits:1});
+  assert.deepEqual(shortlist(actual,scores,1,"score",.5), {size:3,hits:2});
+  assert.deepEqual(shortlist(actual,scores,1,"score",1), {size:0,hits:0});
+});
+
+for (const mode of ["classification", "regression"]) {
+  test("example uses the default held-out rows for " + mode, () => {
+    const saved = JSON.parse(readFileSync("src/" + mode + ".json", "utf8"));
+    const data = parseData(readFileSync("public/data/ibm-hr-attrition.csv", "utf8"));
+    const {test: rows} = splitRows(data,saved.setup.outcome,saved.task);
+    assert.deepEqual(saved.actual,rows.map(i => mode === "classification"
+      ? saved.classes.indexOf(data[i][saved.setup.outcome.key]) : Number(data[i][saved.setup.outcome.key])));
+    assert.ok(Object.values(splitScores(saved)).flat().every(Number.isFinite));
+    if (mode === "classification") {
+      const code = saved.classes.indexOf("Yes");
+      assert.deepEqual([saved.kumo,saved.baseline,saved.forest].map(scores =>
+        shortlist(saved.actual, scores.filter((_:number,i:number)=>i%2===code),code,"count",20).hits),[11,10,12]);
+    }
+  });
+}
