@@ -1,8 +1,8 @@
 import "./style.css";
 import attrition from "./classification.json";
 import income from "./regression.json";
-import type { Result } from "./analysis.ts";
 import { AnalysisRunner, type Setup } from "./analysis.ts";
+import { RunHistory, sameInputs, type SavedRun } from "./history.ts";
 import { fields, groups, parseData, type Field, type Row } from "./data.ts";
 import type { Task } from "./kumo/preprocess.ts";
 import { count, emptyResults, escape, plannedSplits, renderResults, type ResultsView } from "./results.ts";
@@ -59,29 +59,22 @@ let active: AbortController | null = null;
 let view: ResultsView | undefined;
 let completedSetup: Setup | null = null;
 
-const last = new Map<string, Result>();
-const examples = new WeakSet<Result>();
-function sameInputs(a: Setup, b: Setup) {
-  return a.outcome.key === b.outcome.key && a.predictors.map(f=>f.key).join() === b.predictors.map(f=>f.key).join();
-}
+const history = new RunHistory();
 
-function display(result: Result, example = false) {
+function display(run: SavedRun) {
   clearResults();
-  completedSetup = result.setup;
-  const previous = last.get(result.setup.outcome.key);
-  view = renderResults(content, result, previous && !sameInputs(previous.setup, result.setup) ? previous : undefined);
-  if (example) examples.add(result);
-  last.set(result.setup.outcome.key, result);
-  get("source").textContent = example ? "Precomputed example" : "Calculated here";
+  completedSetup = run.result.setup;
+  view = renderResults(content, run);
+  get("source").textContent = run.example ? "Precomputed example" : "Calculated here";
 }
 function exampleFor(current: Setup) {
   const saved = current.task === "classification" ? attrition : income;
   if (!sameInputs(current, saved.setup as Setup)) return;
   const base = { setup: current, trainCount: saved.trainCount, testCount: saved.testCount,
     actual: saved.actual, baseline: Float64Array.from(saved.baseline), forest: Float64Array.from(saved.forest) };
-  display(current.task === "classification"
+  display(history.record(current.task === "classification"
     ? { ...base, task: "classification", classes: attrition.classes, kumo: Float32Array.from(attrition.kumo) }
-    : { ...base, task: "regression", kumo: Float64Array.from(income.kumo) }, true);
+    : { ...base, task: "regression", kumo: Float64Array.from(income.kumo) }, true));
 }
 
 function available(): Field[] {
@@ -146,8 +139,8 @@ function setupChanged() {
   const current = setup();
   if (current.task !== completedSetup?.task || current.outcome.key !== completedSetup?.outcome.key) {
     clearResults();
-    const previous = last.get(current.outcome.key);
-    if (previous && sameInputs(previous.setup, current)) display(previous, examples.has(previous));
+    const previous = history.get(current);
+    if (previous && sameInputs(previous.result.setup, current)) display(previous);
     else exampleFor(current);
   }
   if (!completedSetup) {
@@ -199,7 +192,7 @@ for (const [id, select] of [["select-all", true], ["clear", false]] as const) {
 }
 
 resetButton.addEventListener("click", () => {
-  last.clear();
+  history.clear();
   selections = defaultSetup();
   task = "classification";
   form.querySelector<HTMLInputElement>('input[value="classification"]')!.checked = true;
@@ -249,11 +242,11 @@ form.addEventListener("submit", async (event) => {
         announce("Running three models", "Comparing held-out predictions on your CPU. This may take a minute.");
       }
     }, signal);
-    display(result);
+    display(history.record(result));
     status.innerHTML = '<span class="sr-only">Comparison complete.</span>';
   } catch (error) {
-    const previous = last.get(current.outcome.key);
-    if (previous) display(previous, examples.has(previous));
+    const previous = history.get(current);
+    if (previous) display(previous);
     setupChanged();
     if (signal.aborted) {
       announce("Run canceled.");

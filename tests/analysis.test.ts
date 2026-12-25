@@ -5,6 +5,7 @@ import { prepareAnalysis } from "../src/analysis.ts";
 import { designMatrix, linearRegression, logisticRegression } from "../src/baseline.ts";
 import { fields, parseData, splitRows, type Field } from "../src/data.ts";
 import { forestClassification, forestRegression } from "../src/forest.ts";
+import { RunHistory } from "../src/history.ts";
 import { classProbabilities, regressionOutputs, type FeatureColumn } from "../src/kumo/preprocess.ts";
 import { shortlist, acrossSplits, classificationMetrics, precisionRecall, regressionMetrics, splitScores } from "../src/metrics.ts";
 
@@ -224,6 +225,29 @@ test("capacity breaks ties in row order, score cutoff includes all ties", () => 
   assert.deepEqual(shortlist(actual,scores,1,"count",2), {size:2,hits:1});
   assert.deepEqual(shortlist(actual,scores,1,"score",.5), {size:3,hits:2});
   assert.deepEqual(shortlist(actual,scores,1,"score",1), {size:0,hits:0});
+});
+
+test("returning to an outcome keeps its first-split comparison and completed repeats until reset", () => {
+  const history = new RunHistory();
+  const initial = JSON.parse(readFileSync("src/classification.json", "utf8"));
+  const other = JSON.parse(readFileSync("src/regression.json", "utf8"));
+  const first = history.record(initial, true);
+  first.scores.push(splitScores(initial));
+  const changed = structuredClone(initial);
+  changed.setup.predictors = changed.setup.predictors.filter((field: Field) => field.key !== "OverTime");
+  const current = history.record(changed);
+  assert.equal(current.scores.length, 1);
+  current.scores.push(splitScores(changed));
+  history.record(other, true);
+  const restored = history.get(changed.setup)!;
+  assert.equal(restored.previous?.scores, first.scores[0]);
+  assert.equal(restored.previous?.setup, initial.setup);
+  assert.equal(restored.scores.length, 2);
+  assert.equal(restored.example, false);
+  assert.equal(history.get(other.setup)?.previous, undefined);
+  history.clear();
+  assert.equal(history.get(changed.setup), undefined);
+  assert.equal(history.get(other.setup), undefined);
 });
 
 for (const mode of ["classification", "regression"]) {

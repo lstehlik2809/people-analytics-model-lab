@@ -49,4 +49,6 @@ The app is an exploratory tool for people analytics practitioners. The reading o
 
 The default classification and regression views use saved test predictions in src/classification.json and src/regression.json. They were generated from the bundled IBM CSV with AnalysisRunner.run, the default controls and repeat 0. Only Run comparison and repeat runs need the model weights. Refresh both examples if the defaults, data, preprocessing, split or models change. Save typed arrays as arrays in JSON.
 
-The slider changes only the shortlist. At a fixed capacity, ties follow test-row order. A minimum score includes all ties at that score. The main table still uses the highest-scoring class. Changing predictors shows the previous and current primary metric for the same outcome on split zero. Reset clears the session comparisons. Repeats report variability separately.
+The slider changes only the shortlist. At a fixed capacity, ties follow test-row order. A minimum score includes all ties at that score. The main table still uses the highest-scoring class. Changing predictors shows the previous and current primary metric for the same outcome on split zero. Repeats report variability separately.
+
+Switching between classification and regression preserves the latest comparison, shortlist settings and completed repeats for each outcome in the current tab. Reset or reload the page to clear the session.

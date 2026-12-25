@@ -1,4 +1,5 @@
 import type { Result, Setup } from "./analysis.ts";
+import type { SavedRun } from "./history.ts";
 import { drawPrecisionRecall, drawScatter, type ModelKey } from "./charts.ts";
 import {
   shortlist, acrossSplits, classScores, classificationMetrics, precisionRecall, regressionMetrics, splitScores, type SplitScores,
@@ -133,7 +134,7 @@ function confusionTable(matrix: number[][], classes: string[], model: string) {
   </div>`;
 }
 
-function classification(container: HTMLElement, result: Extract<Result, { task: "classification" }>, splits: Splits): Section {
+function classification(container: HTMLElement, result: Extract<Result, { task: "classification" }>, splits: Splits, run: SavedRun): Section {
   const { actual, classes, setup } = result;
   const n = classes.length;
   const labels = classes.map((value) => setup.outcome.labels?.[value] ?? value);
@@ -181,7 +182,7 @@ function classification(container: HTMLElement, result: Extract<Result, { task: 
     </details>`;
   const picker = container.querySelector<HTMLSelectElement>("#positive-class")!;
   const canvas = container.querySelector("canvas")!;
-  picker.value = String(positives.indexOf(Math.min(...positives)));
+  picker.value = run.selection?.code ?? String(positives.indexOf(Math.min(...positives)));
   const largestClass = Math.max(...positives) / actual.length;
   let disconnect: (() => void) | undefined;
   let metrics: Metric[] = [];
@@ -189,6 +190,7 @@ function classification(container: HTMLElement, result: Extract<Result, { task: 
   const slider = container.querySelector<HTMLInputElement>("#limit")!;
   const rule = container.querySelector<HTMLSelectElement>("#rule")!;
   function explore() {
+    run.selection = { code: picker.value, rule: rule.value, limit: slider.value };
     const code = Number(picker.value);
     const top = rule.value === "count";
     const value = Number(slider.value);
@@ -214,12 +216,15 @@ function classification(container: HTMLElement, result: Extract<Result, { task: 
       `The table uses each model’s highest-scoring class, independent of the slider. That rule identifies ${low === high ? low : low + " to " + high} of ${positives[code]} ${group}. Always guessing “${labels[positives.indexOf(Math.max(...positives))]}” gives ${percent.format(largestClass)} accuracy.${leavers ? " It misses every leaver." : ""}`;
   }
   slider.oninput = explore;
-  rule.onchange = () => {
+  function configureSlider(limit?: string) {
     const top = rule.value === "count";
     slider.min = top ? "1" : "0";
     slider.max = top ? String(actual.length) : "100";
-    slider.value = top ? "20" : "50";
+    slider.value = limit ?? (top ? "20" : "50");
     slider.setAttribute("aria-label", top ? "Number of employees" : "Minimum score in percent");
+  }
+  rule.onchange = () => {
+    configureSlider();
     explore();
   };
   function updateClass() {
@@ -245,6 +250,10 @@ function classification(container: HTMLElement, result: Extract<Result, { task: 
     disconnect = drawPrecisionRecall(canvas, curves, prevalence);
   }
   picker.addEventListener("change", updateClass);
+  if (run.selection) {
+    rule.value = run.selection.rule;
+    configureSlider(run.selection.limit);
+  }
   updateClass();
   return { stop: () => disconnect?.(), show };
 }
@@ -305,12 +314,13 @@ function regression(container: HTMLElement, result: Extract<Result, { task: "reg
   return { stop: () => disconnect.forEach((stop) => stop()), show };
 }
 
-export function renderResults(container: HTMLElement, result: Result, previous?: Result): ResultsView {
-  const splits: Splits = { scores: [splitScores(result)], running: false };
+export function renderResults(container: HTMLElement, run: SavedRun): ResultsView {
+  const { result, previous, scores } = run;
+  const splits: Splits = { scores, running: false };
   const { stop, show } = result.task === "classification"
-    ? classification(container, result, splits) : regression(container, result, splits);
+    ? classification(container, result, splits, run) : regression(container, result, splits);
   if (previous) {
-    const before = splitScores(previous);
+    const before = previous.scores;
     const diff = (a: Setup, b: Setup) => a.predictors.filter(f => !b.predictors.some(g => g.key === f.key)).map(f => escape(f.name)).join(", ");
     const added = diff(result.setup, previous.setup), removed = diff(previous.setup, result.setup);
     const block = document.createElement("section");
