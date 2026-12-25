@@ -30,6 +30,8 @@ const runner = new AnalysisRunner();
 const theme = get<HTMLButtonElement>("theme");
 theme.onclick = () => {
   const dark = document.documentElement.toggleAttribute("data-dark");
+  document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content =
+    getComputedStyle(document.documentElement).getPropertyValue("--pale").trim();
   theme.textContent = dark ? "Light mode" : "Dark mode";
   window.dispatchEvent(new Event("palettechange"));
 };
@@ -209,8 +211,8 @@ get("try-overtime").onclick = () => {
 
 cancelButton.addEventListener("click", () => active?.abort());
 
-function announce(message: string, detail = "", progress?: number) {
-  status.innerHTML = message ? `<div class="status-message">
+function announce(message: string, detail = "", progress?: number, error = false) {
+  status.innerHTML = message ? `<div class="status-message${error ? " error" : ""}">
     <strong>${escape(message)}</strong>${detail ? `<p>${escape(detail)}</p>` : ""}
     ${progress === undefined ? "" : `<progress value="${progress}" max="100" aria-label="Kumo model download"></progress>`}</div>` : "";
 }
@@ -252,7 +254,7 @@ form.addEventListener("submit", async (event) => {
       announce("Run canceled.");
     } else {
       console.error(error);
-      announce("The comparison could not finish.", "Check that the model can download, then try again. A recent browser and more available memory may help.");
+      announce("The comparison could not finish.", "Check that the model can download, then try again. A recent browser and more available memory may help.", undefined, true);
     }
   } finally {
     const restoreFocus = document.activeElement === cancelButton;
@@ -293,7 +295,7 @@ async function repeatSplits() {
       announce("Repeats canceled.", kept);
     } else {
       console.error(error);
-      announce("The repeated splits could not finish.", `${kept} Try again to continue.`.trim());
+      announce("The repeated splits could not finish.", `${kept} Try again to continue.`.trim(), undefined, true);
     }
   } finally {
     const restoreFocus = document.activeElement === cancelButton;
@@ -323,5 +325,6 @@ fetch(`${import.meta.env.BASE_URL}data/ibm-hr-attrition.csv`)
   })
   .catch((error) => {
     console.error(error);
+    dataMessage.classList.add("error");
     dataMessage.textContent = "The dataset could not load. Reload the page to try again.";
   });

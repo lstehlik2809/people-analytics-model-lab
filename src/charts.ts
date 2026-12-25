@@ -1,16 +1,16 @@
 import type { Point } from "./metrics.ts";
 
-type Surface = { context: CanvasRenderingContext2D; width: number; height: number };
+type Surface = { context: CanvasRenderingContext2D; width: number; height: number; palette: ReturnType<typeof chartPalette> };
 export type ModelKey = "kumo" | "baseline" | "forest";
-const light = {
-  kumo: "#136658",
-  baseline: "#815032",
-  forest: "#65498a",
-  reference: "#626e68",
-  axis: "#53655c",
-  grid: "#dce6e0",
-};
-let palette = light;
+
+function chartPalette(canvas: HTMLCanvasElement) {
+  const style = getComputedStyle(canvas);
+  const token = (name: string) => style.getPropertyValue("--" + name).trim();
+  return {
+    kumo: token("petrol"), baseline: token("slate"), forest: token("purple"),
+    reference: token("muted"), axis: token("text"), title: token("ink"), grid: token("grid"),
+  };
+}
 const linePattern: Record<ModelKey, number[]> = {
   kumo: [],
   baseline: [7, 4],
@@ -27,10 +27,7 @@ function connect(canvas: HTMLCanvasElement, draw: (surface: Surface) => void) {
     const context = canvas.getContext("2d");
     if (!context) return;
     context.scale(ratio, ratio);
-    palette = document.documentElement.hasAttribute("data-dark")
-      ? {kumo:"#66ded1",baseline:"#ffbf89",forest:"#c4b1ff",reference:"#abbeca",axis:"#bdd0dc",grid:"#384d5a"}
-      : light;
-    draw({ context, width, height });
+    draw({ context, width, height, palette: chartPalette(canvas) });
   };
   const observer = new ResizeObserver(repaint);
   observer.observe(canvas);
@@ -39,7 +36,7 @@ function connect(canvas: HTMLCanvasElement, draw: (surface: Surface) => void) {
 }
 
 function axes(surface: Surface, min: number, max: number, horizontal: string, vertical: string, format: (value: number) => string) {
-  const { context: ctx, width, height } = surface;
+  const { context: ctx, width, height, palette } = surface;
   ctx.font = "12px system-ui, sans-serif";
   ctx.textBaseline = "middle";
   const intervals = width < 350 ? 4 : 5;
@@ -74,13 +71,14 @@ function axes(surface: Surface, min: number, max: number, horizontal: string, ve
     ctx.textAlign = "center";
     ctx.fillText(label, x(value), bottom + 13);
   }
+  ctx.fillStyle = palette.title;
   ctx.fillText(horizontal, (left + right) / 2, height - 8);
   ctx.save();
   ctx.translate(titleX, (bottom + top) / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.fillText(vertical, 0, 0);
   ctx.restore();
-  return { ctx, x, y };
+  return { ctx, x, y, palette };
 }
 
 export function drawPrecisionRecall(
@@ -89,7 +87,7 @@ export function drawPrecisionRecall(
   prevalence: number,
 ) {
   return connect(canvas, (surface) => {
-    const { ctx, x, y } = axes(surface, 0, 1, "Recall", "Precision", (value) => `${Math.round(value * 100)}%`);
+    const { ctx, x, y, palette } = axes(surface, 0, 1, "Recall", "Precision", (value) => `${Math.round(value * 100)}%`);
     ctx.strokeStyle = palette.reference;
     ctx.lineWidth = 1.4;
     ctx.setLineDash([2, 4]);
@@ -116,7 +114,7 @@ export function drawScatter(canvas: HTMLCanvasElement, actual: number[], predict
   const formatter = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
   return connect(canvas, (surface) => {
     const [min, max] = bounds;
-    const { ctx, x, y } = axes(surface, min, max, "Actual", "Predicted", (value) => formatter.format(value));
+    const { ctx, x, y, palette } = axes(surface, min, max, "Actual", "Predicted", (value) => formatter.format(value));
     ctx.strokeStyle = palette.reference;
     ctx.lineWidth = 1.4;
     ctx.setLineDash([3, 5]);
@@ -125,7 +123,6 @@ export function drawScatter(canvas: HTMLCanvasElement, actual: number[], predict
     ctx.lineTo(x(max), y(max));
     ctx.stroke();
     ctx.fillStyle = palette[model];
-    ctx.globalAlpha = 0.66;
     actual.forEach((value, row) => {
       const px = x(value);
       const py = y(predicted[row]);

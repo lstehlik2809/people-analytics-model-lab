@@ -205,7 +205,7 @@ function classification(container: HTMLElement, result: Extract<Result, { task: 
         top ? "count" : "score", top ? value : value / 100);
       return `<div class="bar-row ${model.key}"><span>${modelLabel(model)}</span>
         <span class="track"><i style="width:${100 * hits / positives[code]}%"></i></span>
-        <strong>${hits} of ${positives[code]}</strong><small>${size - hits} false alarms${top ? "" : " · " + size + " selected"}</small></div>`;
+        <strong>${hits} of ${positives[code]}</strong><small><span class="false-alarms">${size - hits} false alarms</span>${top ? "" : " · " + size + " selected"}</small></div>`;
     }).join("");
     container.querySelector("#context")!.textContent = top
       ? `${leavers ? "Each model picks the " + value + " people it thinks are most likely to leave." : "Each model ranks " + actual.length + " people by its score for “" + labels[code] + "”."} Picking ${value} at random would find ${measure(value * positives[code] / actual.length)} on average. Ties follow row order.`
